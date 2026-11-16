@@ -52,7 +52,7 @@ button,input,select,textarea{font-family:inherit}
 .btn:disabled{opacity:.35;cursor:not-allowed}
 .btn.primary{background:linear-gradient(135deg,var(--c),#2979ff);color:#021018;border-color:transparent}
 .btn.primary:hover:not(:disabled){filter:brightness(1.12)}
-.btn.green{--c:var(--green)} .btn.mag{--c:var(--mag)} .btn.amber{--c:var(--amber)} .btn.red{--c:var(--red)} .btn.ghost{--c:var(--ink2)}
+.btn.green{--c:var(--green)} .btn.mag{--c:var(--mag)} .btn.amber{--c:var(--amber)} .btn.violet{--c:var(--violet)} .btn.red{--c:var(--red)} .btn.ghost{--c:var(--ink2)}
 .btn.sm{padding:5px 10px;font-size:13px;border-radius:8px}
 .btn svg{width:16px;height:16px}
 label.f{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--ink2);letter-spacing:.05em;text-transform:uppercase}
@@ -389,6 +389,7 @@ input.masked{-webkit-text-security:disc}
 .chcard h3{margin:0 0 10px;font-family:var(--fd);font-size:13px;letter-spacing:.12em;color:var(--pc,var(--cyan));text-transform:uppercase}
 .chcard canvas{width:100%;display:block}
 .chcard .cap{margin:8px 0 0;font-size:12.5px;color:var(--ink3)}
+.rg-sub td{background:rgba(179,136,255,.10)} .rg-tot td{background:rgba(255,255,255,.08);font-weight:700}
 .mx-opts{display:flex;flex-direction:column;gap:9px;margin-top:14px}
 .mx-nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 table.mx{width:100%;min-width:720px;border-collapse:separate;border-spacing:0;font-size:14px}
@@ -569,6 +570,57 @@ table.mx tfoot td:first-child{background:#0a2a4a}
       </div>
     </section>
 
+
+    <!-- REPORT GENERATION (admin + approved users) -->
+    <section class="view" id="view-reports">
+      <div class="vh">
+        <div class="hex" style="--pc:var(--violet)"><svg viewBox="0 0 24 24" data-ic="doc"></svg></div>
+        <div><h2>REPORT GENERATION</h2><p>Station-wise and sub-division-wise reports for every portal, built from the saved backups. Tab-wise sorting, PDF and Excel. Backups can be saved to your disk and removed from Google Drive.</p></div>
+      </div>
+      <div class="wd-ctrl">
+        <div class="glass card corner" style="--pc:var(--violet)">
+          <h3>Report settings</h3>
+          <div class="row" style="margin-bottom:6px"><label class="f grow">Portal<select id="rgPortal"></select></label><label class="f grow">As on date<input type="date" id="rgDate"></label></div>
+          <div class="avail" id="rgAvail"></div>
+          <div class="row" style="margin:8px 0 6px"><label class="f grow">Report type<select id="rgGroup"><option value="station">Station-wise</option><option value="sub">Sub-division-wise (summary)</option><option value="subst">Sub-division-wise with stations</option></select></label>
+            <label class="f grow">Sort by<select id="rgSort"><option value="name">Name (A-Z)</option><option value="R">Received / total</option><option value="C">Disposed / closed</option><option value="P" selected>Pending</option><option value="pct">Disposal %</option></select></label>
+            <label class="f grow">Order<select id="rgDir"><option value="-1">High to low</option><option value="1">Low to high</option></select></label></div>
+          <p class="tiny muted" style="margin:6px 0 0">Each portal uses its latest saved backup on or before the chosen date.</p>
+          <div class="msg" id="rgMsg"></div>
+        </div>
+        <div class="glass card corner" style="--pc:var(--violet)">
+          <h3>Tabs to include</h3>
+          <div class="plist" id="rgSecs"></div>
+          <div class="row" style="margin-top:10px"><button class="btn sm ghost" id="rgAll">Select all</button><button class="btn sm ghost" id="rgNone">Clear</button></div>
+        </div>
+      </div>
+      <details class="glass card corner" style="--pc:var(--violet);margin-bottom:16px">
+        <summary style="cursor:pointer;font-family:var(--fd);letter-spacing:.1em;font-size:13px;color:var(--violet)">SUB-DIVISION GROUPING (click to view / edit)</summary>
+        <p class="tiny muted" style="margin:10px 0 6px">One line per sub-division: <code>Name = Station, Station, ...</code>. Stations not listed appear as “Unassigned”. The starting list is a suggestion — please verify it. It is saved in this browser.</p>
+        <textarea id="rgMap" rows="6" style="width:100%;font-family:var(--fm);font-size:12px" spellcheck="false"></textarea>
+        <div class="row" style="margin-top:8px"><button class="btn sm violet" id="rgMapSave">Save grouping</button><button class="btn sm ghost" id="rgMapReset">Reset to suggestion</button></div>
+      </details>
+      <div class="glass res-bar" style="--pc:var(--violet)">
+        <span class="t">REPORT</span><span class="sp"></span>
+        <button class="btn sm violet" id="rgView">▶ Preview</button>
+        <button class="btn sm violet" id="rgPdf">⬇ PDF</button>
+        <button class="btn sm violet" id="rgXlsx">⬇ EXCEL</button>
+      </div>
+      <div id="rgOut" class="hidden"></div>
+      <div class="glass card corner" style="--pc:var(--mag);margin-top:18px">
+        <h3>Backups — save to disk &amp; free Google Drive</h3>
+        <div class="row" style="margin-bottom:6px"><label class="f grow">Portal<select id="rbPortal"></select></label><label class="f grow">From date<input type="date" id="rbFrom"></label><label class="f grow">To date<input type="date" id="rbTo"></label></div>
+        <div class="tiny" id="rbSum" style="margin:8px 0"></div>
+        <div class="row bkbar">
+          <button class="btn sm mag" id="rbDl">⬇ Download to disk</button>
+          <button class="btn sm red" id="rbDlDel">⬇ Download, then remove from Drive</button>
+          <button class="btn sm red" id="rbDel">🗑 Remove from Drive only</button>
+        </div>
+        <div class="msg" id="rbMsg"></div>
+        <p class="tiny muted">The downloaded <code>.cpsteam</code> file is encrypted and can be restored later from Admin &amp; Backup. “Download, then remove” deletes from Drive only after every selected backup has been saved to the file. Reports and tabs read the backups held in the app, so removed backups no longer appear in them until restored.</p>
+      </div>
+    </section>
+
     <!-- ADMIN & BACKUP (admin only) -->
     <section class="view" id="view-admin">
       <div class="vh">
@@ -621,7 +673,7 @@ table.mx tfoot td:first-child{background:#0a2a4a}
     </section>
   </main>
 
-  <footer class="credit-bar">© ARUN R <span style="opacity:.5;font-size:.8em;margin-left:8px">v3.2</span></footer>
+  <footer class="credit-bar">© ARUN R <span style="opacity:.5;font-size:.8em;margin-left:8px">v3.3</span></footer>
 </div>
 
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true"></div>
@@ -843,7 +895,8 @@ const Api = {
   isAdmin() { return !!this.user && this.user.role === 'admin'; },
   can(pid) { const u = this.user; return !!u && (u.role === 'admin' || u.portals === 'ALL' || (u.portals || []).includes(pid)); },
   canWork() { return !!this.user && (this.user.role === 'admin' || !!this.user.workDone); },
-  canReplace() { return !!this.user && (this.user.role === 'admin' || !!this.user.replace); }
+  canReplace() { return !!this.user && (this.user.role === 'admin' || !!this.user.replace); },
+  canReports() { return !!this.user && (this.user.role === 'admin' || !!this.user.reports); }
 };
 async function publicIP() {
   // never let the IP lookup hold up sign-in for more than 2.5 s
@@ -2032,18 +2085,19 @@ function buildNav() {
   $('#nav').innerHTML = `<div class="nav-h">COMMAND</div>${it('dash', 'Dashboard', 'grid', '#00e5ff')}`
     + (ports.length ? `<div class="nav-h">PORTALS</div>${ports.map(p => it(p.id, p.short, p.icon, p.color)).join('')}` : '')
     + ((Api.canWork() || ports.length) ? `<div class="nav-h">ANALYTICS</div>` + (ports.length ? it('matrix', 'Pending Matrix', 'grid', '#ffb300') : '') + (Api.canWork() ? it('work', 'Work Done', 'chart', '#00ff9d') : '') : '')
-    + (Api.isAdmin() ? `<div class="nav-h">SYSTEM</div>${it('admin', 'Admin & Backup', 'lock', '#ff2e88')}` : '');
+    + ((Api.canReports() || Api.isAdmin()) ? `<div class="nav-h">SYSTEM</div>` + (Api.canReports() ? it('reports', 'Report Generation', 'doc', '#b388ff') : '') + (Api.isAdmin() ? it('admin', 'Admin & Backup', 'lock', '#ff2e88') : '') : '');
   $('#nav').onclick = e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); };
   updateNavCounts();
 }
 function updateNavCounts() { PORTALS.forEach(p => { const c = $('#cnt-' + p.id); if (c) c.textContent = Store.snapsOf(p.id).length || ''; }); }
 function go(id) {
-  if ((P_BY[id] && !Api.can(id)) || (id === 'work' && !Api.canWork()) || (id === 'matrix' && !PORTALS.some(p => Api.can(p.id))) || (id === 'admin' && !Api.isAdmin())) { toast('You do not have permission for this section.', 'err'); return; }
+  if ((P_BY[id] && !Api.can(id)) || (id === 'work' && !Api.canWork()) || (id === 'matrix' && !PORTALS.some(p => Api.can(p.id))) || (id === 'reports' && !Api.canReports()) || (id === 'admin' && !Api.isAdmin())) { toast('You do not have permission for this section.', 'err'); return; }
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + id));
   $$('.nav-i').forEach(b => b.classList.toggle('active', b.dataset.go === id));
   if (id === 'dash') renderDash();
   if (id === 'work') prepWD();
   if (id === 'matrix') prepMX();
+  if (id === 'reports') prepRG();
   if (id === 'admin') renderAdmin();
   if (P_BY[id]) renderHistory(id);
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3485,7 +3539,7 @@ function renderUsers() {
   const order = { pending: 0, approved: 1, blocked: 2 };
   const us = ADM.users.slice().sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || a.email.localeCompare(b.email));
   const pchk = (u, p) => `<label class="pchk" title="${esc(p.full)}"><input type="checkbox" data-p="${p.id}" ${u.portals === 'ALL' || (u.portals || []).includes(p.id) ? 'checked' : ''}>${esc(p.short)}</label>`;
-  $('#usersTable').innerHTML = `<thead><tr><th class="l">User</th><th class="l">Status</th><th class="l">Role</th><th class="l">Analyzers allowed</th><th class="l">Work Done</th><th class="l">Replace backup</th><th class="l">Last sign-in · IP</th><th class="l"></th></tr></thead><tbody>` +
+  $('#usersTable').innerHTML = `<thead><tr><th class="l">User</th><th class="l">Status</th><th class="l">Role</th><th class="l">Analyzers allowed</th><th class="l">Work Done</th><th class="l">Replace backup</th><th class="l">Reports &amp; backup tools</th><th class="l">Last sign-in · IP</th><th class="l"></th></tr></thead><tbody>` +
     us.map(u => {
       const main = u.role === 'admin' && u.note && /main admin/i.test(u.note);
       return `<tr data-email="${esc(u.email)}" class="${u.status === 'pending' ? 'upend' : ''}">
@@ -3495,16 +3549,212 @@ function renderUsers() {
       <td class="l"><div class="pgrid"><label class="pchk"><input type="checkbox" data-p="ALL" ${u.portals === 'ALL' ? 'checked' : ''}>ALL</label>${PORTALS.map(p => pchk(u, p)).join('')}</div></td>
       <td class="l"><input type="checkbox" data-f="workDone" ${u.workDone ? 'checked' : ''}></td>
       <td class="l"><input type="checkbox" data-f="replace" ${u.replace ? 'checked' : ''}></td>
+      <td class="l"><input type="checkbox" data-f="reports" ${u.reports ? 'checked' : ''}></td>
       <td class="l mono tiny">${u.lastLogin ? esc(new Date(u.lastLogin).toLocaleString('en-IN')) : '—'}<br>${esc(u.lastIP || '')}</td>
       <td class="l"><button class="btn sm mag" data-ua="save">Save</button>${main ? '' : ` <button class="btn sm red" data-ua="del">✕</button>`}</td></tr>`;
     }).join('') + '</tbody>';
 }
+
+/* =====================================================================
+   v3.3 — REPORT GENERATION (station / sub-division wise, from backups) + backup management
+   ===================================================================== */
+const SUBDIV_DEFAULT = `Central = Central PS, ET North, ET South, Kadavanthra, Elamakkara, Palarivattom PS, Cheranalloor, Vanitha
+Fort Kochi = Fortkochi, Mattancherry, Palluruthy, Thoppumpady, Hillpalace, Harbour PS, Coastal PS, Mulavukad
+Thrikkakara = Thrikkakara, Infopark, Kannamaly, Kalamassery PS, Eloor, Maradu PS, Panangad, Udayamperoor, Ambalamedu
+Special Units = Cybercrime PS, Traffic West, Traffic East, Metro PS`;
+const RG = { data: null, seq: 0 };
+function rgMapText() { return Prefs.p.subDivMap || SUBDIV_DEFAULT; }
+function rgParseMap(txt) {
+  const subs = [], lookup = new Map();
+  String(txt || '').split(/\r?\n/).forEach(line => {
+    const i = line.indexOf('='); if (i < 1) return; const name = line.slice(0, i).trim(); if (!name) return;
+    const sts = line.slice(i + 1).split(',').map(x => x.trim()).filter(Boolean);
+    subs.push(name); sts.forEach(st => { const k = sahKey(st); if (k && !lookup.has(k)) lookup.set(k, name); });
+  });
+  return { subs, lookup };
+}
+const RG_UNASSIGNED = 'Unassigned';
+function rgSubOf(map, name) {
+  const k = sahKey(name); if (!k) return RG_UNASSIGNED; if (map.lookup.has(k)) return map.lookup.get(k);
+  for (const [mk, sub] of map.lookup) if (mk.length >= 5 && k.length >= 5 && (k.includes(mk) || mk.includes(k))) return sub;
+  return RG_UNASSIGNED;
+}
+function rgPortals() { return PORTALS.filter(p => Api.can(p.id)); }
+function prepRG() {
+  const dates = availableDates(), sel = $('#rgPortal'), keep = sel.value;
+  sel.innerHTML = `<option value="">All portals</option>` + rgPortals().map(p => `<option value="${p.id}">${esc(p.short)} — ${esc(p.full)}</option>`).join(''); sel.value = rgPortals().some(p => p.id === keep) ? keep : '';
+  $('#rgAvail').innerHTML = dates.length ? 'Saved dates: ' + dates.slice(-30).map(d => `<span data-d="${d}" style="cursor:pointer" title="Use this date">${dmy(d)}</span>`).join('') : 'No backups saved yet — generate a report for at least one portal first.';
+  const di = $('#rgDate'); di.max = isoToday(); if (dates.length) { di.min = dates[0]; if (!di.value || di.value > isoToday()) di.value = dates[dates.length - 1]; }
+  $('#rgMap').value = rgMapText(); rgSecList(); rbPrep();
+}
+function rgSecList() {
+  const pid = $('#rgPortal').value, had = new Set($$('#rgSecs input:checked').map(i => i.value)), hadAny = $$('#rgSecs input').length > 0;
+  const ps = rgPortals().filter(p => !pid || p.id === pid);
+  $('#rgSecs').innerHTML = ps.map(p => p.sections.map(d => { const v = p.id + ':' + d.id; return `<label class="chk" style="color:${p.color}"><input type="checkbox" value="${v}" ${(!hadAny || had.has(v)) ? 'checked' : ''}> ${esc(p.sections.length > 1 ? p.short + ' · ' + d.label : p.short)}</label>`; }).join('')).join('');
+}
+async function rgCompute() {
+  const date = $('#rgDate').value, m = $('#rgMsg'); m.textContent = ''; m.className = 'msg';
+  if (!date) throw new Error('Choose the report date.');
+  if (date > isoToday()) throw new Error('The date cannot be in the future.');
+  const pid = $('#rgPortal').value, ps = rgPortals().filter(p => !pid || p.id === pid), want = new Set($$('#rgSecs input:checked').map(i => i.value));
+  if (!want.size) throw new Error('Tick at least one tab to include.');
+  const need = [], pick = {};
+  ps.forEach(p => { if (!p.sections.some(d => want.has(p.id + ':' + d.id))) return; const l = Store.snapsOf(p.id); for (let k = l.length - 1; k >= 0; k--) if (l[k].date <= date) { pick[p.id] = l[k]; need.push(l[k].id); break; } });
+  await Store.getMany(need);
+  const items = [], notes = [];
+  ps.forEach(p => {
+    const ds = p.sections.filter(d => want.has(p.id + ':' + d.id)); if (!ds.length) return;
+    const e = pick[p.id]; if (!e) { notes.push(`${p.short}: no backup on or before ${dmy(date)}.`); return; }
+    const sn = Store.cache.get(e.id); if (!sn) { notes.push(`${p.short}: the backup of ${dmy(e.date)} could not be read.`); return; }
+    if (e.date !== date) notes.push(`${p.short}: latest backup on or before ${dmy(date)} is of ${dmy(e.date)}.`);
+    ds.forEach(d => { const sec = sn.sections && sn.sections[d.id]; if (sec && sec.stations && sec.stations.length) items.push({ p, d, date: e.date, stations: sec.stations }); else notes.push(`${p.short} · ${d.label}: no data in the backup of ${dmy(e.date)}.`); });
+  });
+  if (!items.length) throw new Error('No data found for this selection. ' + notes.join(' '));
+  return { date, items, notes };
+}
+const rgMetric = (d, v, k) => k === 'R' ? secR(d, v) : k === 'C' ? secC(d, v) : k === 'P' ? secP(d, v) : k === 'pct' ? secPct(d, v) : 0;
+function rgAgg(list) { const v = {}; list.forEach(st => Object.keys(st.v || {}).forEach(k => { v[k] = (v[k] || 0) + num(st.v[k]); })); return v; }
+// build the ordered row list for one portal section
+function rgRows(item, mode, sortK, dir, map) {
+  const d = item.d, cmp = (a, b) => sortK === 'name' ? -dir * String(a.name).localeCompare(String(b.name), 'en', { numeric: true }) : (rgMetric(d, a.v, sortK) - rgMetric(d, b.v, sortK)) * dir || String(a.name).localeCompare(String(b.name));
+  const sts = item.stations.map(s => ({ name: s.name, v: s.v, kind: 'st' }));
+  const total = { name: 'TOTAL', v: rgAgg(item.stations), kind: 'tot' };
+  if (mode === 'station') return { rows: sts.sort(cmp), total };
+  const g = new Map(); sts.forEach(s => { const sub = rgSubOf(map, s.name); if (!g.has(sub)) g.set(sub, []); g.get(sub).push(s); });
+  const subs = [...g.entries()].map(([name, l]) => ({ name, v: rgAgg(l), kind: 'sub', n: l.length, list: l })).sort(cmp);
+  const rows = []; subs.forEach(sb => { rows.push(Object.assign({}, sb, { name: `${sb.name} (${sb.n} station${sb.n === 1 ? '' : 's'})` })); if (mode === 'subst') sb.list.sort(cmp).forEach(s => rows.push(Object.assign(s, { kind: 'st', indent: true }))); });
+  return { rows, total };
+}
+const rgHead = d => ['#', 'Name'].concat(d.cols.map(c => c.l), ['Disposal %']);
+const rgModeName = m => m === 'station' ? 'Station-wise' : m === 'sub' ? 'Sub-division-wise' : 'Sub-division-wise (with stations)';
+function rgOpts() { return { mode: $('#rgGroup').value, sortK: $('#rgSort').value, dir: Number($('#rgDir').value), map: rgParseMap(rgMapText()) }; }
+const rgSortLabel = (o, d) => o.sortK === 'name' ? 'name' : { R: 'received/total', C: 'disposed/closed', P: 'pending', pct: 'disposal %' }[o.sortK];
+function rgRender(D, o) {
+  $('#rgOut').innerHTML = `<div class="glass report corner" style="--pc:var(--violet)"><div class="tiny muted" style="margin-bottom:10px">${rgModeName(o.mode)} · as on ${dmy(D.date)} · sorted by ${rgSortLabel(o)} (${o.dir < 0 ? 'high to low' : 'low to high'})</div>` +
+    D.items.map(it => {
+      const { rows, total } = rgRows(it, o.mode, o.sortK, o.dir, o.map), cols = it.d.cols;
+      const tr = (r, i) => `<tr class="${r.kind === 'sub' ? 'rg-sub' : r.kind === 'tot' ? 'rg-tot' : ''}"><td>${r.kind === 'st' && !r.indent ? i : ''}</td><td class="l" style="${r.indent ? 'padding-left:22px;' : ''}${r.kind !== 'st' ? 'font-weight:700' : ''}">${esc(r.name)}</td>${cols.map(c => `<td>${esc(fmtCell(c, num(r.v[c.k])))}</td>`).join('')}<td>${secPct(it.d, r.v).toFixed(1)}%</td></tr>`;
+      let n = 0;
+      return `<h4 style="color:${it.p.color};margin:18px 0 6px;font-family:var(--fd);letter-spacing:.08em">${esc(it.p.short)} · ${esc(it.d.label)} <span class="tiny muted" style="font-weight:400">(backup of ${dmy(it.date)})</span></h4><div class="tw"><table class="dt"><thead><tr>${rgHead(it.d).map((h, i) => `<th class="${i === 1 ? 'l' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => tr(r, r.kind === 'st' ? ++n : 0)).join('')}${tr(total, 0)}</tbody></table></div>`;
+    }).join('') + (D.notes.length ? `<p class="tiny muted" style="margin-top:12px">${D.notes.map(esc).join('<br>')}</p>` : '') + '</div>';
+  $('#rgOut').classList.remove('hidden');
+}
+async function rgRun(kind) {
+  const m = $('#rgMsg'); let D;
+  try { D = await withBusy('DECRYPTING RECORDS', rgCompute); } catch (e) { m.textContent = e.message; m.className = 'msg err'; return; }
+  const o = rgOpts();
+  if (kind === 'view') { rgRender(D, o); Api.log('REPORT_PREVIEWED', `${rgModeName(o.mode)} · ${dmy(D.date)}`); return; }
+  const g = await reportDialog(kind, ''); if (!g) return;
+  let out; try { out = await withBusy('BUILDING REPORT', () => buildReport(() => rgBuild(kind, g, D, o))); } catch (e) { return reportError('Report Generation ' + (kind === 'pdf' ? 'PDF' : 'Excel'), e); }
+  deliver(out, `${rgModeName(o.mode)} ${kind.toUpperCase()} · ${$('#rgPortal').value || 'All portals'} · ${D.date}`);
+}
+function rgBuild(kind, g, D, o) {
+  const pid = $('#rgPortal').value, base = `Report_${o.mode === 'station' ? 'StationWise' : 'SubDivisionWise'}_${pid || 'AllPortals'}_${dmy(D.date).replace(/\//g, '-')}`;
+  const title = `${rgModeName(o.mode).toUpperCase()} REPORT`, sub = `As on ${dmy(D.date)}   |   ${pid ? P_BY[pid].short : 'All portals'}   |   Sorted by ${rgSortLabel(o)} (${o.dir < 0 ? 'high to low' : 'low to high'})`;
+  const built = D.items.map(it => Object.assign({ it }, rgRows(it, o.mode, o.sortK, o.dir, o.map)));
+  if (kind === 'pdf') {
+    const wide = Math.max(...D.items.map(it => it.d.cols.length)) > 6, doc = newPdf(g.pdfPass, wide ? 'l' : 'p'), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), c0 = [110, 70, 190];
+    let y = pdfBand(doc, c0, title, sub, ORG);
+    built.forEach(b => {
+      const it = b.it, cols = it.d.cols; let n = 0;
+      if (y + 30 > H - 16) { doc.addPage(); y = 16; }
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(it.p.print[0], it.p.print[1], it.p.print[2]); doc.text(`${it.p.short} - ${it.d.label}`, 12, y);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(110, 120, 135); doc.text(`Backup of ${dmy(it.date)}`, W - 12, y, { align: 'right' }); y += 3;
+      const body = b.rows.map(r => [r.kind === 'st' && !r.indent ? ++n : (r.kind === 'st' ? '' : ''), (r.indent ? '    ' : '') + r.name].concat(cols.map(c => fmtCell(c, num(r.v[c.k]))), [secPct(it.d, r.v).toFixed(1) + '%']));
+      body.push(['', 'TOTAL'].concat(cols.map(c => fmtCell(c, num(b.total.v[c.k]))), [secPct(it.d, b.total.v).toFixed(1) + '%']));
+      const nR = b.rows.length;
+      doc.autoTable({
+        startY: y, theme: 'grid', margin: { left: 12, right: 12, top: 16, bottom: 14 }, tableWidth: W - 24, head: [rgHead(it.d)], body,
+        styles: { fontSize: 7.6, cellPadding: 1.3, halign: 'center', valign: 'middle', lineColor: [215, 222, 230] },
+        headStyles: { fillColor: it.p.print, textColor: 255, fontStyle: 'bold', fontSize: 7 }, columnStyles: { 0: { cellWidth: 8 }, 1: { halign: 'left', cellWidth: 46 } },
+        didParseCell: dd => {
+          if (dd.section !== 'body') return; const ri = dd.row.index;
+          if (ri === nR) { dd.cell.styles.fillColor = NAVY; dd.cell.styles.textColor = 255; dd.cell.styles.fontStyle = 'bold'; }
+          else if (b.rows[ri].kind === 'sub') { dd.cell.styles.fillColor = [236, 241, 247]; dd.cell.styles.fontStyle = 'bold'; }
+        }
+      });
+      y = doc.lastAutoTable.finalY + 9;
+    });
+    if (D.notes.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(7.8); doc.setTextColor(70, 80, 95); D.notes.forEach(t => { const l = doc.splitTextToSize('- ' + t, W - 24); if (y + l.length * 3.6 > H - 14) { doc.addPage(); y = 16; } doc.text(l, 12, y); y += l.length * 3.6 + 1; }); }
+    pdfFinish(doc, `${rgModeName(o.mode)} Report • ${ORG} • Confidential`); savePdf(doc, base + '.pdf');
+  } else {
+    needLib('XLSX'); const wb = XLSX.utils.book_new(), used = new Set();
+    const info = [[title], [`${ORG} • As on ${dmy(D.date)} • Generated ${nowStamp()}`], [`Sorted by ${rgSortLabel(o)} (${o.dir < 0 ? 'high to low' : 'low to high'})`], [], ['Portal', 'Tab', 'Backup date']];
+    built.forEach(b => info.push([b.it.p.short, b.it.d.label, dmy(b.it.date)])); info.push([]); D.notes.forEach(t => info.push([t]));
+    const wi = XLSX.utils.aoa_to_sheet(info); wi['!cols'] = [{ wch: 18 }, { wch: 34 }, { wch: 16 }]; XLSX.utils.book_append_sheet(wb, wi, sheetName('Summary', used));
+    built.forEach(b => {
+      const it = b.it, cols = it.d.cols, a = [[`${it.p.short} - ${it.d.label}`], [`${rgModeName(o.mode)} • Backup of ${dmy(it.date)}`], [], rgHead(it.d)]; let n = 0;
+      b.rows.concat([b.total]).forEach(r => a.push([r.kind === 'st' && !r.indent ? ++n : '', (r.indent ? '    ' : '') + r.name].concat(cols.map(c => num(r.v[c.k])), [Math.round(secPct(it.d, r.v) * 10) / 10])));
+      const ws = XLSX.utils.aoa_to_sheet(a); ws['!cols'] = [{ wch: 6 }, { wch: 36 }].concat(cols.map(() => ({ wch: 16 })), [{ wch: 12 }]); ws['!freeze'] = { xSplit: 2, ySplit: 4 };
+      XLSX.utils.book_append_sheet(wb, ws, sheetName(secShort(it.p, it.d), used));
+    });
+    saveXlsx(wb, base + '.xlsx');
+  }
+}
+
+/* ---- backups: save to disk / remove from Drive (admin + approved users) ---- */
+function rbShown() {
+  const pf = $('#rbPortal').value, f = $('#rbFrom').value, t = $('#rbTo').value;
+  return Store.list.filter(s => Api.can(s.portal) && (!pf || s.portal === pf) && (!f || s.date >= f) && (!t || s.date <= t)).sort((a, b) => a.date < b.date ? -1 : 1);
+}
+function rbPrep() {
+  const sel = $('#rbPortal'), keep = sel.value; sel.innerHTML = `<option value="">All portals</option>` + rgPortals().map(p => `<option value="${p.id}">${esc(p.short)}</option>`).join(''); sel.value = rgPortals().some(p => p.id === keep) ? keep : ''; rbUpdate();
+}
+function rbUpdate() {
+  const l = rbShown(), by = {}; l.forEach(s => { (by[s.portal] = by[s.portal] || []).push(s.date); });
+  $('#rbSum').innerHTML = l.length ? `<b>${l.length}</b> backup(s) selected by the filters: ` + Object.keys(by).map(k => `<span style="color:${P_BY[k] ? P_BY[k].color : '#fff'}">${esc(P_BY[k] ? P_BY[k].short : k)} ${by[k].length} (${dmy(by[k][0])} – ${dmy(by[k][by[k].length - 1])})</span>`).join(' · ') : 'No backups match these filters.';
+  ['#rbDl', '#rbDlDel', '#rbDel'].forEach(x => $(x).disabled = !l.length);
+}
+function rbMsg(t, k = 'info') { const m = $('#rbMsg'); m.textContent = t; m.className = 'msg ' + k; }
+async function rbPurge(items, label) {
+  const summary = PORTALS.map(p => [p.short, items.filter(s => s.portal === p.id).length]).filter(x => x[1]).map(x => `${x[0]}: ${x[1]}`).join(', ');
+  const ok = await modal({ title: label, danger: true, ok: 'Remove ' + items.length + ' backup(s) from Drive', html: `<div class="warnbox">This removes <b>${items.length}</b> backup(s) (${esc(summary)}) from Google Drive. They will disappear from the portal tabs, dashboard, Work Done and Report Generation until restored from a downloaded file.</div>
+    <label class="chk"><input type="checkbox" id="rbPerm" checked> Delete permanently (do not keep a copy in the <code>_replaced</code> folder)</label>
+    <p class="tiny muted" style="margin:6px 0 0">Permanent deletion needs the updated Apps Script. If it is not installed yet, the files are only moved to <code>_replaced</code> in Drive.</p>
+    <label class="f">Type <b>DELETE</b> to confirm<input type="text" id="bkConfirm" autocomplete="off"></label>`,
+    validate: m => { if ($('#bkConfirm', m).value.trim().toUpperCase() !== 'DELETE') { toast('Type DELETE to confirm.', 'err'); return false; } return { perm: $('#rbPerm', m).checked }; } });
+  if (!ok) return false;
+  let done = 0, failed = 0, first = '';
+  const busy = document.createElement('div'); busy.className = 'busy'; busy.innerHTML = '<div class="sp"></div><p>REMOVING FROM DRIVE</p>'; document.body.appendChild(busy);
+  try {
+    for (const s of items) {
+      busy.querySelector('p').textContent = `REMOVING FROM DRIVE ${done + failed + 1} / ${items.length}`;
+      try { await Api.call('deleteSnap', { id: s.id, permanent: !!ok.perm }); done++; Store.cache.delete(s.id); } catch (e) { failed++; first = first || e.message; if (e.message === 'Session expired') break; }
+    }
+  } finally { busy.remove(); }
+  Api.log('BACKUPS_REMOVED', `${done} backup(s) removed from Drive${ok.perm ? ' (permanent requested)' : ''}${failed ? ', ' + failed + ' failed' : ''} · ${summary}`);
+  try { await Store.refresh(); } catch (e) { }
+  PORTALS.forEach(p => { const st = PS[p.id]; if (st && st.viewingId && !Store.list.some(x => x.id === st.viewingId)) { st.viewingId = null; st.current = null; renderResult(p.id); } if (st) renderHistory(p.id); });
+  updateNavCounts(); rbUpdate(); prepRG();
+  if (failed) rbMsg(`${done} removed, ${failed} could not be removed${first ? ' (' + first + ')' : ''}.`, 'err'); else rbMsg(`${done} backup(s) removed from Drive.`, 'ok');
+  return failed === 0;
+}
+async function rbAction(mode) {
+  if (!Api.canReports()) return; const items = rbShown(); if (!items.length) return;
+  try {
+    if (mode !== 'del') { const n = await withBusy('PACKING ENCRYPTED BACKUP', () => downloadBackupSet(items.map(s => s.id), 'Selected')); rbMsg(`${n} backup(s) saved to your disk (check the Downloads folder).`, 'ok'); }
+    if (mode === 'dl') return;
+    if (mode === 'dldel') { const go = await modal({ title: 'Backup file downloaded', ok: 'Continue — remove from Drive', html: `<p style="margin:0">The file was saved to your computer. <b>Check that it is in your Downloads folder</b> before removing the ${items.length} backup(s) from Google Drive.</p>` }); if (!go) return; }
+    await rbPurge(items, mode === 'del' ? 'Remove backups from Drive?' : 'Remove downloaded backups from Drive?');
+  } catch (e) { rbMsg(e.message, 'err'); }
+}
+function wireReports() {
+  $('#rgPortal').onchange = rgSecList;
+  $('#rgAvail').onclick = e => { const d = e.target.dataset && e.target.dataset.d; if (d) $('#rgDate').value = d; };
+  $('#rgAll').onclick = () => $$('#rgSecs input').forEach(i => i.checked = true); $('#rgNone').onclick = () => $$('#rgSecs input').forEach(i => i.checked = false);
+  $('#rgView').onclick = () => rgRun('view'); $('#rgPdf').onclick = () => rgRun('pdf'); $('#rgXlsx').onclick = () => rgRun('xlsx');
+  $('#rgMapSave').onclick = () => { const t = $('#rgMap').value; if (!rgParseMap(t).subs.length) { toast('Add at least one line like: Central = Station A, Station B', 'err'); return; } Prefs.p.subDivMap = t; Prefs.save(); toast('Sub-division grouping saved.', 'ok'); };
+  $('#rgMapReset').onclick = () => { delete Prefs.p.subDivMap; Prefs.save(); $('#rgMap').value = SUBDIV_DEFAULT; toast('Suggested grouping restored.', 'ok'); };
+  ['#rbPortal', '#rbFrom', '#rbTo'].forEach(x => $(x).onchange = rbUpdate);
+  $('#rbDl').onclick = () => rbAction('dl'); $('#rbDlDel').onclick = () => rbAction('dldel'); $('#rbDel').onclick = () => rbAction('del');
+}
+
 function readUserRow(tr) {
   const all = $('input[data-p=ALL]', tr).checked;
   return {
     email: tr.dataset.email, status: $('[data-f=status]', tr).value, role: $('[data-f=role]', tr).value,
     portals: all ? 'ALL' : $$('input[data-p]:not([data-p=ALL])', tr).filter(i => i.checked).map(i => i.dataset.p),
-    workDone: $('[data-f=workDone]', tr).checked, replace: $('[data-f=replace]', tr).checked,
+    workDone: $('[data-f=workDone]', tr).checked, replace: $('[data-f=replace]', tr).checked, reports: $('[data-f=reports]', tr).checked,
     name: (ADM.users.find(u => u.email === tr.dataset.email) || {}).name || ''
   };
 }
@@ -3556,14 +3806,19 @@ async function bkDeleteMany(ids, what) {
   toast(`${done} backup(s) deleted${failed ? ' — ' + failed + ' could not be deleted' : ''}.`, failed ? 'warn' : 'ok', 6000);
 }
 function fMsg(t, k = 'info') { const m = $('#fMsg'); m.textContent = t; m.className = 'msg ' + k; }
-async function downloadFullBackup() {
-  const ids = Store.list.map(s => s.id); const out = [];
-  for (let i = 0; i < ids.length; i += 40) { const j = await Api.call('getSnaps', { ids: ids.slice(i, i + 40) }); j.snaps.forEach(x => { const e = Store.list.find(s => s.id === x.id); out.push({ portal: e.portal, date: e.date, savedBy: e.savedBy, savedAt: e.savedAt, content: x.content }); }); }
+async function downloadBackupSet(ids, label) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 40) {
+    const j = await Api.call('getSnaps', { ids: ids.slice(i, i + 40) });
+    (j.snaps || []).forEach(x => { const e = Store.list.find(s => s.id === x.id); if (e && x.content) out.push({ portal: e.portal, date: e.date, savedBy: e.savedBy, savedAt: e.savedAt, content: x.content }); });
+  }
+  if (out.length !== ids.length) throw new Error(`Only ${out.length} of ${ids.length} backups could be read from Drive — nothing was downloaded or removed. Please try again.`);
   const file = JSON.stringify({ format: 'CPS-TEAM-BACKUP', v: 2, app: APP_NAME, created: new Date().toISOString(), by: Api.user.email, count: out.length, cipher: 'AES-256-GCM (team data key)', snaps: out });
-  const d = new Date(); downloadBlob(new Blob([file], { type: 'application/octet-stream' }), `CPS_Full_Backup_${isoOf(d)}_${pad2(d.getHours())}${pad2(d.getMinutes())}.cpsteam`);
-  Api.log('FULL_BACKUP_DOWNLOADED', out.length + ' records');
+  const d = new Date(); downloadBlob(new Blob([file], { type: 'application/octet-stream' }), `CPS_${label}_Backup_${isoOf(d)}_${pad2(d.getHours())}${pad2(d.getMinutes())}.cpsteam`);
+  Api.log(label === 'Full' ? 'FULL_BACKUP_DOWNLOADED' : 'BACKUP_DOWNLOADED', out.length + ' records');
   return out.length;
 }
+const downloadFullBackup = () => downloadBackupSet(Store.list.map(s => s.id), 'Full');
 async function restoreFile(file) {
   const text = await file.text(); let f; try { f = JSON.parse(text); } catch (e) { throw new Error('Not a valid backup file.'); }
   let items = [];
@@ -3610,7 +3865,7 @@ function wireStatic() {
   $('#auAdd').onclick = async () => {
     const email = $('#auEmail').value.trim().toLowerCase(), name = $('#auName').value.trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Enter a valid Google e-mail address.', 'err'); return; }
-    try { await Api.call('saveUser', { email, name, role: 'user', status: 'approved', portals: [], workDone: false, replace: false }); $('#auEmail').value = $('#auName').value = ''; await loadUsers(); toast('User added — now tick the analyzers they may use and press Save.', 'ok', 6000); } catch (e) { toast(e.message, 'err'); }
+    try { await Api.call('saveUser', { email, name, role: 'user', status: 'approved', portals: [], workDone: false, replace: false, reports: false }); $('#auEmail').value = $('#auName').value = ''; await loadUsers(); toast('User added — now tick the analyzers they may use and press Save.', 'ok', 6000); } catch (e) { toast(e.message, 'err'); }
   };
   $('#usersTable').onclick = async e => {
     const b = e.target.closest('[data-ua]'); if (!b) return; const tr = b.closest('tr'); const u = readUserRow(tr);
@@ -3627,6 +3882,7 @@ function wireStatic() {
       const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 20 }, { wch: 28 }, { wch: 20 }, { wch: 8 }, { wch: 20 }, { wch: 60 }, { wch: 16 }, { wch: 40 }];
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Logs'); XLSX.writeFile(wb, 'CPS_Activity_Log_' + dmy(isoToday()) + '.xlsx'); Api.log('LOG_EXPORTED', ADM.logs.length + ' rows'); } catch (e) { toast(e.message, 'err'); }
   };
+  wireReports();
   $('#bkPortal').onchange = renderBackups; $('#bkFrom').onchange = renderBackups; $('#bkTo').onchange = renderBackups;
   $('#bkAll').onchange = e => { $$('#bkList input[data-bsel]').forEach(x => x.checked = e.target.checked); bkUpdate(); };
   $('#bkList').addEventListener('change', e => { if (e.target.dataset.bsel) bkUpdate(); });
