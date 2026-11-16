@@ -581,6 +581,7 @@ table.mx tfoot td:first-child{background:#0a2a4a}
         <div class="glass card corner" style="--pc:var(--violet)">
           <h3>Report settings</h3>
           <div class="row" style="margin-bottom:6px"><label class="f grow">Portal<select id="rgPortal"></select></label><label class="f grow">As on date<input type="date" id="rgDate"></label></div>
+          <div class="row" style="margin-bottom:6px"><label class="f grow">Station<select id="rgStation"></select></label></div>
           <div class="avail" id="rgAvail"></div>
           <div class="row" style="margin:8px 0 6px"><label class="f grow">Report type<select id="rgGroup"><option value="station">Station-wise</option><option value="sub">Sub-division-wise (summary)</option><option value="subst">Sub-division-wise with stations</option></select></label>
             <label class="f grow">Sort by<select id="rgSort"><option value="name">Name (A-Z)</option><option value="R">Received / total</option><option value="C">Disposed / closed</option><option value="P" selected>Pending</option><option value="pct">Disposal %</option></select></label>
@@ -3585,6 +3586,7 @@ function prepRG() {
   sel.innerHTML = `<option value="">All portals</option>` + rgPortals().map(p => `<option value="${p.id}">${esc(p.short)} — ${esc(p.full)}</option>`).join(''); sel.value = rgPortals().some(p => p.id === keep) ? keep : '';
   $('#rgAvail').innerHTML = dates.length ? 'Saved dates: ' + dates.slice(-30).map(d => `<span data-d="${d}" style="cursor:pointer" title="Use this date">${dmy(d)}</span>`).join('') : 'No backups saved yet — generate a report for at least one portal first.';
   const di = $('#rgDate'); di.max = isoToday(); if (dates.length) { di.min = dates[0]; if (!di.value || di.value > isoToday()) di.value = dates[dates.length - 1]; }
+  const st = $('#rgStation'), ks = st.value; st.innerHTML = `<option value="">All stations</option>` + SAHAYOG_MASTER.slice().sort((a, b) => a.localeCompare(b)).map(n => `<option>${esc(n)}</option>`).join(''); st.value = ks;
   $('#rgMap').value = rgMapText(); rgSecList(); rbPrep();
 }
 function rgSecList() {
@@ -3615,9 +3617,15 @@ async function rgCompute() {
 const rgMetric = (d, v, k) => k === 'R' ? secR(d, v) : k === 'C' ? secC(d, v) : k === 'P' ? secP(d, v) : k === 'pct' ? secPct(d, v) : 0;
 function rgAgg(list) { const v = {}; list.forEach(st => Object.keys(st.v || {}).forEach(k => { v[k] = (v[k] || 0) + num(st.v[k]); })); return v; }
 // build the ordered row list for one portal section
-function rgRows(item, mode, sortK, dir, map) {
+function rgRows(item, mode, sortK, dir, map, o) {
   const d = item.d, cmp = (a, b) => sortK === 'name' ? -dir * String(a.name).localeCompare(String(b.name), 'en', { numeric: true }) : (rgMetric(d, a.v, sortK) - rgMetric(d, b.v, sortK)) * dir || String(a.name).localeCompare(String(b.name));
   const sts = item.stations.map(s => ({ name: s.name, v: s.v, kind: 'st' }));
+  if (o && o.station) {
+    const k = sahKey(o.station), same = n => { const m = sahKey(n); return m === k || (m.length >= 5 && k.length >= 5 && (m.includes(k) || k.includes(m))); };
+    const ranked = sts.slice().sort((a, b) => rgMetric(d, b.v, 'P') - rgMetric(d, a.v, 'P'));
+    const mine = sts.filter(x => same(x.name)); mine.forEach(x => { x.rank = (ranked.indexOf(x) + 1) + ' / ' + sts.length; });
+    return { rows: mine, total: { name: 'ALL STATIONS', v: rgAgg(item.stations), kind: 'tot', rank: '' }, single: true };
+  }
   const total = { name: 'TOTAL', v: rgAgg(item.stations), kind: 'tot' };
   if (mode === 'station') return { rows: sts.sort(cmp), total };
   const g = new Map(); sts.forEach(s => { const sub = rgSubOf(map, s.name); if (!g.has(sub)) g.set(sub, []); g.get(sub).push(s); });
@@ -3625,17 +3633,17 @@ function rgRows(item, mode, sortK, dir, map) {
   const rows = []; subs.forEach(sb => { rows.push(Object.assign({}, sb, { name: `${sb.name} (${sb.n} station${sb.n === 1 ? '' : 's'})` })); if (mode === 'subst') sb.list.sort(cmp).forEach(s => rows.push(Object.assign(s, { kind: 'st', indent: true }))); });
   return { rows, total };
 }
-const rgHead = d => ['#', 'Name'].concat(d.cols.map(c => c.l), ['Disposal %']);
-const rgModeName = m => m === 'station' ? 'Station-wise' : m === 'sub' ? 'Sub-division-wise' : 'Sub-division-wise (with stations)';
-function rgOpts() { return { mode: $('#rgGroup').value, sortK: $('#rgSort').value, dir: Number($('#rgDir').value), map: rgParseMap(rgMapText()) }; }
+const rgHead = (d, o) => ['#', 'Name'].concat(d.cols.map(c => c.l), ['Disposal %'], o && o.station ? ['Pending rank'] : []);
+const rgModeName = m => m === 'single' ? 'Single station' : m === 'station' ? 'Station-wise' : m === 'sub' ? 'Sub-division-wise' : 'Sub-division-wise (with stations)';
+function rgOpts() { return { station: $('#rgStation').value, mode: $('#rgStation').value ? 'station' : $('#rgGroup').value, sortK: $('#rgSort').value, dir: Number($('#rgDir').value), map: rgParseMap(rgMapText()) }; }
 const rgSortLabel = (o, d) => o.sortK === 'name' ? 'name' : { R: 'received/total', C: 'disposed/closed', P: 'pending', pct: 'disposal %' }[o.sortK];
 function rgRender(D, o) {
-  $('#rgOut').innerHTML = `<div class="glass report corner" style="--pc:var(--violet)"><div class="tiny muted" style="margin-bottom:10px">${rgModeName(o.mode)} · as on ${dmy(D.date)} · sorted by ${rgSortLabel(o)} (${o.dir < 0 ? 'high to low' : 'low to high'})</div>` +
+  $('#rgOut').innerHTML = `<div class="glass report corner" style="--pc:var(--violet)"><div class="tiny muted" style="margin-bottom:10px">${o.station ? "Station: " + esc(o.station) : rgModeName(o.mode)} · as on ${dmy(D.date)} · sorted by ${rgSortLabel(o)} (${o.dir < 0 ? 'high to low' : 'low to high'})</div>` +
     D.items.map(it => {
-      const { rows, total } = rgRows(it, o.mode, o.sortK, o.dir, o.map), cols = it.d.cols;
-      const tr = (r, i) => `<tr class="${r.kind === 'sub' ? 'rg-sub' : r.kind === 'tot' ? 'rg-tot' : ''}"><td>${r.kind === 'st' && !r.indent ? i : ''}</td><td class="l" style="${r.indent ? 'padding-left:22px;' : ''}${r.kind !== 'st' ? 'font-weight:700' : ''}">${esc(r.name)}</td>${cols.map(c => `<td>${esc(fmtCell(c, num(r.v[c.k])))}</td>`).join('')}<td>${secPct(it.d, r.v).toFixed(1)}%</td></tr>`;
+      const { rows, total } = rgRows(it, o.mode, o.sortK, o.dir, o.map, o), cols = it.d.cols;
+      const tr = (r, i) => `<tr class="${r.kind === 'sub' ? 'rg-sub' : r.kind === 'tot' ? 'rg-tot' : ''}"><td>${r.kind === 'st' && !r.indent ? i : ''}</td><td class="l" style="${r.indent ? 'padding-left:22px;' : ''}${r.kind !== 'st' ? 'font-weight:700' : ''}">${esc(r.name)}</td>${cols.map(c => `<td>${esc(fmtCell(c, num(r.v[c.k])))}</td>`).join('')}<td>${secPct(it.d, r.v).toFixed(1)}%</td>${o.station ? `<td>${esc(r.rank || '')}</td>` : ''}</tr>`;
       let n = 0;
-      return `<h4 style="color:${it.p.color};margin:18px 0 6px;font-family:var(--fd);letter-spacing:.08em">${esc(it.p.short)} · ${esc(it.d.label)} <span class="tiny muted" style="font-weight:400">(backup of ${dmy(it.date)})</span></h4><div class="tw"><table class="dt"><thead><tr>${rgHead(it.d).map((h, i) => `<th class="${i === 1 ? 'l' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => tr(r, r.kind === 'st' ? ++n : 0)).join('')}${tr(total, 0)}</tbody></table></div>`;
+      return `<h4 style="color:${it.p.color};margin:18px 0 6px;font-family:var(--fd);letter-spacing:.08em">${esc(it.p.short)} · ${esc(it.d.label)} <span class="tiny muted" style="font-weight:400">(backup of ${dmy(it.date)})</span></h4><div class="tw"><table class="dt"><thead><tr>${rgHead(it.d, o).map((h, i) => `<th class="${i === 1 ? 'l' : ''}">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => tr(r, r.kind === 'st' ? ++n : 0)).join('')}${tr(total, 0)}</tbody></table></div>`;
     }).join('') + (D.notes.length ? `<p class="tiny muted" style="margin-top:12px">${D.notes.map(esc).join('<br>')}</p>` : '') + '</div>';
   $('#rgOut').classList.remove('hidden');
 }
@@ -3649,9 +3657,9 @@ async function rgRun(kind) {
   deliver(out, `${rgModeName(o.mode)} ${kind.toUpperCase()} · ${$('#rgPortal').value || 'All portals'} · ${D.date}`);
 }
 function rgBuild(kind, g, D, o) {
-  const pid = $('#rgPortal').value, base = `Report_${o.mode === 'station' ? 'StationWise' : 'SubDivisionWise'}_${pid || 'AllPortals'}_${dmy(D.date).replace(/\//g, '-')}`;
-  const title = `${rgModeName(o.mode).toUpperCase()} REPORT`, sub = `As on ${dmy(D.date)}   |   ${pid ? P_BY[pid].short : 'All portals'}   |   Sorted by ${rgSortLabel(o)} (${o.dir < 0 ? 'high to low' : 'low to high'})`;
-  const built = D.items.map(it => Object.assign({ it }, rgRows(it, o.mode, o.sortK, o.dir, o.map)));
+  const pid = $('#rgPortal').value, base = `Report_${o.station ? 'Station_' + o.station.replace(/[^A-Za-z0-9]+/g, '') : o.mode === 'station' ? 'StationWise' : 'SubDivisionWise'}_${pid || 'AllPortals'}_${dmy(D.date).replace(/\//g, '-')}`;
+  const title = o.station ? `STATION REPORT - ${o.station.toUpperCase()}` : `${rgModeName(o.mode).toUpperCase()} REPORT`, sub = `As on ${dmy(D.date)}   |   ${pid ? P_BY[pid].short : 'All portals'}   |   Sorted by ${rgSortLabel(o)} (${o.dir < 0 ? 'high to low' : 'low to high'})`;
+  const built = D.items.map(it => Object.assign({ it }, rgRows(it, o.mode, o.sortK, o.dir, o.map, o)));
   if (kind === 'pdf') {
     const wide = Math.max(...D.items.map(it => it.d.cols.length)) > 6, doc = newPdf(g.pdfPass, wide ? 'l' : 'p'), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), c0 = [110, 70, 190];
     let y = pdfBand(doc, c0, title, sub, ORG);
@@ -3660,11 +3668,11 @@ function rgBuild(kind, g, D, o) {
       if (y + 30 > H - 16) { doc.addPage(); y = 16; }
       doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(it.p.print[0], it.p.print[1], it.p.print[2]); doc.text(`${it.p.short} - ${it.d.label}`, 12, y);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(110, 120, 135); doc.text(`Backup of ${dmy(it.date)}`, W - 12, y, { align: 'right' }); y += 3;
-      const body = b.rows.map(r => [r.kind === 'st' && !r.indent ? ++n : (r.kind === 'st' ? '' : ''), (r.indent ? '    ' : '') + r.name].concat(cols.map(c => fmtCell(c, num(r.v[c.k]))), [secPct(it.d, r.v).toFixed(1) + '%']));
-      body.push(['', 'TOTAL'].concat(cols.map(c => fmtCell(c, num(b.total.v[c.k]))), [secPct(it.d, b.total.v).toFixed(1) + '%']));
+      const body = b.rows.map(r => [r.kind === 'st' && !r.indent ? ++n : (r.kind === 'st' ? '' : ''), (r.indent ? '    ' : '') + r.name].concat(cols.map(c => fmtCell(c, num(r.v[c.k]))), [secPct(it.d, r.v).toFixed(1) + '%'], o.station ? [r.rank || ''] : []));
+      body.push(['', b.total.name].concat(cols.map(c => fmtCell(c, num(b.total.v[c.k]))), [secPct(it.d, b.total.v).toFixed(1) + '%'], o.station ? [''] : []));
       const nR = b.rows.length;
       doc.autoTable({
-        startY: y, theme: 'grid', margin: { left: 12, right: 12, top: 16, bottom: 14 }, tableWidth: W - 24, head: [rgHead(it.d)], body,
+        startY: y, theme: 'grid', margin: { left: 12, right: 12, top: 16, bottom: 14 }, tableWidth: W - 24, head: [rgHead(it.d, o)], body,
         styles: { fontSize: 7.6, cellPadding: 1.3, halign: 'center', valign: 'middle', lineColor: [215, 222, 230] },
         headStyles: { fillColor: it.p.print, textColor: 255, fontStyle: 'bold', fontSize: 7 }, columnStyles: { 0: { cellWidth: 8 }, 1: { halign: 'left', cellWidth: 46 } },
         didParseCell: dd => {
@@ -3683,8 +3691,8 @@ function rgBuild(kind, g, D, o) {
     built.forEach(b => info.push([b.it.p.short, b.it.d.label, dmy(b.it.date)])); info.push([]); D.notes.forEach(t => info.push([t]));
     const wi = XLSX.utils.aoa_to_sheet(info); wi['!cols'] = [{ wch: 18 }, { wch: 34 }, { wch: 16 }]; XLSX.utils.book_append_sheet(wb, wi, sheetName('Summary', used));
     built.forEach(b => {
-      const it = b.it, cols = it.d.cols, a = [[`${it.p.short} - ${it.d.label}`], [`${rgModeName(o.mode)} • Backup of ${dmy(it.date)}`], [], rgHead(it.d)]; let n = 0;
-      b.rows.concat([b.total]).forEach(r => a.push([r.kind === 'st' && !r.indent ? ++n : '', (r.indent ? '    ' : '') + r.name].concat(cols.map(c => num(r.v[c.k])), [Math.round(secPct(it.d, r.v) * 10) / 10])));
+      const it = b.it, cols = it.d.cols, a = [[`${it.p.short} - ${it.d.label}`], [`${rgModeName(o.mode)} • Backup of ${dmy(it.date)}`], [], rgHead(it.d, o)]; let n = 0;
+      b.rows.concat([b.total]).forEach(r => a.push([r.kind === 'st' && !r.indent ? ++n : '', (r.indent ? '    ' : '') + r.name].concat(cols.map(c => num(r.v[c.k])), [Math.round(secPct(it.d, r.v) * 10) / 10], o.station ? [r.rank || ''] : [])));
       const ws = XLSX.utils.aoa_to_sheet(a); ws['!cols'] = [{ wch: 6 }, { wch: 36 }].concat(cols.map(() => ({ wch: 16 })), [{ wch: 12 }]); ws['!freeze'] = { xSplit: 2, ySplit: 4 };
       XLSX.utils.book_append_sheet(wb, ws, sheetName(secShort(it.p, it.d), used));
     });
@@ -3740,6 +3748,7 @@ async function rbAction(mode) {
 }
 function wireReports() {
   $('#rgPortal').onchange = rgSecList;
+  $('#rgStation').onchange = () => { const one = !!$('#rgStation').value; ['#rgGroup', '#rgSort', '#rgDir'].forEach(x => $(x).disabled = one); };
   $('#rgAvail').onclick = e => { const d = e.target.dataset && e.target.dataset.d; if (d) $('#rgDate').value = d; };
   $('#rgAll').onclick = () => $$('#rgSecs input').forEach(i => i.checked = true); $('#rgNone').onclick = () => $$('#rgSecs input').forEach(i => i.checked = false);
   $('#rgView').onclick = () => rgRun('view'); $('#rgPdf').onclick = () => rgRun('pdf'); $('#rgXlsx').onclick = () => rgRun('xlsx');
