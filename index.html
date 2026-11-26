@@ -423,6 +423,11 @@ table.mx tfoot td:first-child{background:#0a2a4a}
 .pf-b{float:right;font-family:var(--fm);font-size:12.5px;letter-spacing:0;padding:1px 8px;border-radius:999px;border:1px solid var(--vc);color:var(--vc)}
 .pf-b.good{--vc:var(--good)}.pf-b.fair{--vc:var(--amber)}.pf-b.poor{--vc:var(--red)}.pf-b.na{--vc:var(--ink3)}
 @media(max-width:700px){.verdict{padding-right:22px}.verdict .vd-r{position:static;transform:none;text-align:left;margin-top:10px}}
+/* view-only account */
+body.viewer #dashTiles .tile{cursor:default;pointer-events:none}
+body.viewer #view-dash .vh p{visibility:hidden;position:relative}
+body.viewer #view-dash .vh p::after{content:'Latest saved snapshot of every portal (view only).';visibility:visible;position:absolute;left:0;top:0;white-space:nowrap}
+body.viewer-noexp #wdPdf,body.viewer-noexp #wdXlsx,body.viewer-noexp #mxPdf,body.viewer-noexp #mxXlsx{display:none!important}
 </style>
 </head>
 <body>
@@ -856,6 +861,10 @@ const Prefs = {
 Prefs.load();
 
 /* ---------------- backend API (Google Apps Script) ---------------- */
+// backend actions that change data — never sent from a view-only account (the backend must refuse them too)
+const VIEWER_BLOCKED = new Set(['putSnap', 'deleteSnap', 'saveUser', 'deleteUser', 'removeUser', 'listUsers', 'getLogs', 'clearSnaps', 'restoreSnaps']);
+// set to true if the view-only account may also download PDF / Excel of the Work Done and Pending Matrix
+const VIEWER_CAN_EXPORT = false;
 const Api = {
   session: null, user: null, key: null, ip: '',
   // Google Apps Script sometimes answers a request with a temporary 404 / 5xx or drops it,
@@ -866,6 +875,7 @@ const Api = {
   _free() { this._active--; const n = this._queue.shift(); if (n) n(); },
   async call(action, data = {}) {
     const url = cfg().backend; if (!url) throw new Error('Backend URL is not configured.');
+    if (this.isViewer() && VIEWER_BLOCKED.has(action)) throw new Error('This account is view-only — changes are not permitted.');
     const body = JSON.stringify(Object.assign({ action, session: this.session, ip: this.ip, ua: navigator.userAgent.slice(0, 160) }, data));
     let r = null, lastErr = null;
     await this._slot();
@@ -894,10 +904,12 @@ const Api = {
   },
   log(what, detail) { if (!this.session) return Promise.resolve(); return this.call('log', { what, detail }).catch(() => { }); },
   isAdmin() { return !!this.user && this.user.role === 'admin'; },
-  can(pid) { const u = this.user; return !!u && (u.role === 'admin' || u.portals === 'ALL' || (u.portals || []).includes(pid)); },
-  canWork() { return !!this.user && (this.user.role === 'admin' || !!this.user.workDone); },
-  canReplace() { return !!this.user && (this.user.role === 'admin' || !!this.user.replace); },
-  canReports() { return !!this.user && (this.user.role === 'admin' || !!this.user.reports); }
+  // VIEW-ONLY account (e.g. DCP): sees Dashboard, Pending Matrix and Work Done only — no uploads, no portal pages, no reports/backups, no admin
+  isViewer() { return !!this.user && this.user.role === 'viewer'; },
+  can(pid) { const u = this.user; return !!u && (u.role === 'admin' || u.role === 'viewer' || u.portals === 'ALL' || (u.portals || []).includes(pid)); },
+  canWork() { return !!this.user && (this.user.role === 'admin' || this.user.role === 'viewer' || !!this.user.workDone); },
+  canReplace() { return !!this.user && this.user.role !== 'viewer' && (this.user.role === 'admin' || !!this.user.replace); },
+  canReports() { return !!this.user && this.user.role !== 'viewer' && (this.user.role === 'admin' || !!this.user.reports); }
 };
 async function publicIP() {
   // never let the IP lookup hold up sign-in for more than 2.5 s
@@ -2054,7 +2066,8 @@ function enterApp() {
   if (!appBuilt) { buildPortalViews(); wireStatic(); appBuilt = true; }
   buildNav(); applySettingsToUI();
   const u = Api.user, chip = $('#userChip');
-  chip.innerHTML = `<span class="dot"></span>${esc(u.name || u.email)} · ${u.role === 'admin' ? 'ADMIN' : 'USER'}`; chip.title = u.email; chip.classList.add('on');
+  document.body.classList.toggle('viewer', u.role === 'viewer'); document.body.classList.toggle('viewer-noexp', u.role === 'viewer' && !VIEWER_CAN_EXPORT);
+  chip.innerHTML = `<span class="dot"></span>${esc(u.name || u.email)} · ${u.role === 'admin' ? 'ADMIN' : u.role === 'viewer' ? 'VIEW ONLY' : 'USER'}`; chip.title = u.email; chip.classList.add('on');
   go('dash'); startIdle();
 }
 
@@ -2082,7 +2095,9 @@ async function signOut(reason, skipApi) {
 /* ---------------- navigation (permission-aware) ---------------- */
 function buildNav() {
   const it = (id, label, ic, color) => `<button class="nav-i" data-go="${id}" style="--pc:${color}">${icon(ic)}<span>${esc(label)}</span><span class="cnt" id="cnt-${id}"></span></button>`;
-  const ports = PORTALS.filter(p => Api.can(p.id));
+  const viewer = Api.isViewer();
+  const ports = viewer ? [] : PORTALS.filter(p => Api.can(p.id));
+  if (viewer) { $('#nav').innerHTML = `<div class="nav-h">COMMAND</div>${it('dash', 'Dashboard', 'grid', '#00e5ff')}<div class="nav-h">ANALYTICS</div>${it('matrix', 'Pending Matrix', 'grid', '#ffb300')}${it('work', 'Work Done', 'chart', '#00ff9d')}`; $('#nav').onclick = e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); }; updateNavCounts(); return; }
   $('#nav').innerHTML = `<div class="nav-h">COMMAND</div>${it('dash', 'Dashboard', 'grid', '#00e5ff')}`
     + (ports.length ? `<div class="nav-h">PORTALS</div>${ports.map(p => it(p.id, p.short, p.icon, p.color)).join('')}` : '')
     + ((Api.canWork() || ports.length) ? `<div class="nav-h">ANALYTICS</div>` + (ports.length ? it('matrix', 'Pending Matrix', 'grid', '#ffb300') : '') + (Api.canWork() ? it('work', 'Work Done', 'chart', '#00ff9d') : '') : '')
@@ -2092,6 +2107,7 @@ function buildNav() {
 }
 function updateNavCounts() { PORTALS.forEach(p => { const c = $('#cnt-' + p.id); if (c) c.textContent = Store.snapsOf(p.id).length || ''; }); }
 function go(id) {
+  if (Api.isViewer() && !['dash', 'work', 'matrix'].includes(id)) { toast('This account is view-only.', 'err'); return; }
   if ((P_BY[id] && !Api.can(id)) || (id === 'work' && !Api.canWork()) || (id === 'matrix' && !PORTALS.some(p => Api.can(p.id))) || (id === 'reports' && !Api.canReports()) || (id === 'admin' && !Api.isAdmin())) { toast('You do not have permission for this section.', 'err'); return; }
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + id));
   $$('.nav-i').forEach(b => b.classList.toggle('active', b.dataset.go === id));
@@ -3546,7 +3562,7 @@ function renderUsers() {
       return `<tr data-email="${esc(u.email)}" class="${u.status === 'pending' ? 'upend' : ''}">
       <td class="l"><b>${esc(u.name || '—')}</b><br><span class="mono tiny muted">${esc(u.email)}</span></td>
       <td class="l"><select data-f="status" ${main ? 'disabled' : ''}>${['pending', 'approved', 'blocked'].map(x => `<option ${u.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
-      <td class="l"><select data-f="role" ${main ? 'disabled' : ''}>${['user', 'admin'].map(x => `<option ${u.role === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+      <td class="l"><select data-f="role" ${main ? 'disabled' : ''}>${['user', 'viewer', 'admin'].map(x => `<option ${u.role === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
       <td class="l"><div class="pgrid"><label class="pchk"><input type="checkbox" data-p="ALL" ${u.portals === 'ALL' ? 'checked' : ''}>ALL</label>${PORTALS.map(p => pchk(u, p)).join('')}</div></td>
       <td class="l"><input type="checkbox" data-f="workDone" ${u.workDone ? 'checked' : ''}></td>
       <td class="l"><input type="checkbox" data-f="replace" ${u.replace ? 'checked' : ''}></td>
@@ -3879,7 +3895,8 @@ function wireStatic() {
   $('#usersTable').onclick = async e => {
     const b = e.target.closest('[data-ua]'); if (!b) return; const tr = b.closest('tr'); const u = readUserRow(tr);
     try {
-      if (b.dataset.ua === 'save') { await withBusy('SAVING', () => Api.call('saveUser', u)); toast(`Saved ${u.email}.`, 'ok'); await loadUsers(); loadLogs().catch(() => { }); }
+      if (b.dataset.ua === 'save') { await withBusy('SAVING', () => Api.call('saveUser', u)); toast(`Saved ${u.email}.`, 'ok'); await loadUsers();
+        if (u.role === 'viewer' && ((ADM.users.find(x => x.email === u.email) || {}).role !== 'viewer')) toast('The backend did not keep the "viewer" role — update the Apps Script (see VIEWER-BACKEND-PATCH.md) and save again.', 'err', 9000); loadLogs().catch(() => { }); }
       else if (await modal({ title: 'Remove user?', danger: true, ok: 'Remove', html: `<p>Remove <b>${esc(u.email)}</b>? They will be signed out and must request access again.</p>` })) { await Api.call('deleteUser', { email: u.email }); await loadUsers(); }
     } catch (x) { toast(x.message, 'err'); }
   };
