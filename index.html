@@ -423,11 +423,6 @@ table.mx tfoot td:first-child{background:#0a2a4a}
 .pf-b{float:right;font-family:var(--fm);font-size:12.5px;letter-spacing:0;padding:1px 8px;border-radius:999px;border:1px solid var(--vc);color:var(--vc)}
 .pf-b.good{--vc:var(--good)}.pf-b.fair{--vc:var(--amber)}.pf-b.poor{--vc:var(--red)}.pf-b.na{--vc:var(--ink3)}
 @media(max-width:700px){.verdict{padding-right:22px}.verdict .vd-r{position:static;transform:none;text-align:left;margin-top:10px}}
-/* view-only account */
-body.viewer #dashTiles .tile{cursor:default;pointer-events:none}
-body.viewer #view-dash .vh p{visibility:hidden;position:relative}
-body.viewer #view-dash .vh p::after{content:'Latest saved snapshot of every portal (view only).';visibility:visible;position:absolute;left:0;top:0;white-space:nowrap}
-body.viewer-noexp #wdPdf,body.viewer-noexp #wdXlsx,body.viewer-noexp #mxPdf,body.viewer-noexp #mxXlsx{display:none!important}
 </style>
 </head>
 <body>
@@ -517,6 +512,8 @@ body.viewer-noexp #wdPdf,body.viewer-noexp #wdXlsx,body.viewer-noexp #mxPdf,body
         <div class="glass card corner" style="--pc:var(--green)">
           <h3>Portals</h3>
           <div class="plist" id="wdPortals"></div>
+          <label class="f" style="margin-top:12px">Station<select id="wdStation"></select></label>
+          <p class="tiny muted" style="margin:4px 0 0">Choose one station for a single-station work done report, or keep "All stations".</p>
           <div class="row" style="margin-top:16px">
             <button class="btn primary green" id="wdGlance" style="--c:var(--green)">⚡ AT A GLANCE</button>
             <button class="btn green" id="wdDetail">☰ DETAILED REPORT</button>
@@ -861,10 +858,6 @@ const Prefs = {
 Prefs.load();
 
 /* ---------------- backend API (Google Apps Script) ---------------- */
-// backend actions that change data — never sent from a view-only account (the backend must refuse them too)
-const VIEWER_BLOCKED = new Set(['putSnap', 'deleteSnap', 'saveUser', 'deleteUser', 'removeUser', 'listUsers', 'getLogs', 'clearSnaps', 'restoreSnaps']);
-// set to true if the view-only account may also download PDF / Excel of the Work Done and Pending Matrix
-const VIEWER_CAN_EXPORT = false;
 const Api = {
   session: null, user: null, key: null, ip: '',
   // Google Apps Script sometimes answers a request with a temporary 404 / 5xx or drops it,
@@ -875,7 +868,6 @@ const Api = {
   _free() { this._active--; const n = this._queue.shift(); if (n) n(); },
   async call(action, data = {}) {
     const url = cfg().backend; if (!url) throw new Error('Backend URL is not configured.');
-    if (this.isViewer() && VIEWER_BLOCKED.has(action)) throw new Error('This account is view-only — changes are not permitted.');
     const body = JSON.stringify(Object.assign({ action, session: this.session, ip: this.ip, ua: navigator.userAgent.slice(0, 160) }, data));
     let r = null, lastErr = null;
     await this._slot();
@@ -904,12 +896,10 @@ const Api = {
   },
   log(what, detail) { if (!this.session) return Promise.resolve(); return this.call('log', { what, detail }).catch(() => { }); },
   isAdmin() { return !!this.user && this.user.role === 'admin'; },
-  // VIEW-ONLY account (e.g. DCP): sees Dashboard, Pending Matrix and Work Done only — no uploads, no portal pages, no reports/backups, no admin
-  isViewer() { return !!this.user && this.user.role === 'viewer'; },
-  can(pid) { const u = this.user; return !!u && (u.role === 'admin' || u.role === 'viewer' || u.portals === 'ALL' || (u.portals || []).includes(pid)); },
-  canWork() { return !!this.user && (this.user.role === 'admin' || this.user.role === 'viewer' || !!this.user.workDone); },
-  canReplace() { return !!this.user && this.user.role !== 'viewer' && (this.user.role === 'admin' || !!this.user.replace); },
-  canReports() { return !!this.user && this.user.role !== 'viewer' && (this.user.role === 'admin' || !!this.user.reports); }
+  can(pid) { const u = this.user; return !!u && (u.role === 'admin' || u.portals === 'ALL' || (u.portals || []).includes(pid)); },
+  canWork() { return !!this.user && (this.user.role === 'admin' || !!this.user.workDone); },
+  canReplace() { return !!this.user && (this.user.role === 'admin' || !!this.user.replace); },
+  canReports() { return !!this.user && (this.user.role === 'admin' || !!this.user.reports); }
 };
 async function publicIP() {
   // never let the IP lookup hold up sign-in for more than 2.5 s
@@ -1288,16 +1278,36 @@ function parseGRM(rows, o) {
 
 /* ---------------- CEIR ---------------- */
 function parseCEIR(aoa) {
-  const out = []; const seen = new Set();
+  // Columns are found by their header text (the CEIR export has changed its layout before — a
+  // "Police Recovery Percentage" and an "Assisted Recovery Count" column were added after Recovered).
+  // If no header row is recognised the original fixed positions are used.
+  const idx = { block: 1, unrecBlocked: 2, unblocked: 3, trace: 4, unrecTrace: 5, recovered: 6 };
+  const hi = aoa.findIndex(r => r && r.some(c => /^station/i.test(String(c ?? '').trim())) && r.some(c => /block/i.test(String(c ?? ''))));
+  if (hi >= 0) {
+    const h = aoa[hi].map(c => String(c ?? '').toLowerCase().replace(/\s+/g, ' ').trim()), at = (...res) => { for (const re of res) { const i = h.findIndex(x => re.test(x)); if (i >= 0) return i; } return -1; };
+    const m = {
+      block: at(/^total block requests/, /^block requests/),
+      unrecBlocked: at(/^unrecovered blocked requests/),
+      unblocked: at(/^unblocked requests/),
+      trace: at(/^total traceability generated/, /^traceability generated/),
+      unrecTrace: at(/^unrecovered traceability/),
+      recovered: at(/^police recovery count/, /^recovered/, /^recovery count/)
+    };
+    const miss = Object.keys(m).filter(k => m[k] < 0);
+    if (miss.length) throw new Error('The CEIR file is missing expected column(s): ' + miss.join(', ') + '. Found: ' + aoa[hi].filter(Boolean).join(' | '));
+    Object.assign(idx, m);
+  }
+  const out = [], seen = new Set();
   for (const r of aoa) {
     if (!r || !r.length) continue;
     const name = String(r[0] ?? '').trim();
     if (!name || isTotalName(name)) continue;
-    const numeric = [1, 2, 3, 4, 5, 6].some(i => r[i] !== '' && r[i] !== null && r[i] !== undefined && !isNaN(Number(r[i])));
-    if (!numeric) continue; // title / header row
-    const rid = String(r[9] ?? '').trim();
-    if (rid) { if (seen.has(rid)) continue; seen.add(rid); }
-    out.push({ name, v: { block: num(r[1]), unrecBlocked: num(r[2]), unblocked: num(r[3]), trace: num(r[4]), unrecTrace: num(r[5]), recovered: num(r[6]) } });
+    const vals = Object.values(idx).map(i => r[i]);
+    if (!vals.some(x => x !== '' && x !== null && x !== undefined && !isNaN(Number(x)))) continue; // title / header row
+    const v = {}; Object.keys(idx).forEach(k => { v[k] = num(r[idx[k]]); });
+    const key = name.toLowerCase() + '|' + Object.values(v).join(',');
+    if (seen.has(key)) continue; seen.add(key);
+    out.push({ name, v });
   }
   if (!out.length) throw new Error('No CEIR station rows found (expected the station-wise CEIR statistics sheet).');
   return out;
@@ -1473,7 +1483,7 @@ const PORTALS = [
   },
   {
     id: 'CEIR', full: 'Central Equipment Identity Register', tag: 'Lost / stolen mobiles — block requests, traceability and recovery', color: '#b388ff', icon: 'phone',
-    accept: '.xlsx,.xls,.csv', multi: false, hint: 'CEIR station-wise statistics export (first column Police Station, then Total Block Requests, Unrecovered Blocked, Unblocked, Traceability Generated, Unrecovered Traceable, Recovered).',
+    accept: '.xlsx,.xls,.csv', multi: false, hint: 'CEIR station-wise statistics export (Excel). Columns are read by their heading — Station, Total Block Requests, Unrecovered Blocked, Unblocked, Traceability Generated, Unrecovered Traceability, Police Recovery Count.',
     sections: [{ id: 'main', label: 'CEIR Traceability', cols: [{ k: 'block', l: 'Block Requests' }, { k: 'unrecBlocked', l: 'Unrecovered Blocked' }, { k: 'unblocked', l: 'Unblocked' }, { k: 'trace', l: 'Traceability Generated' }, { k: 'unrecTrace', l: 'Unrecovered Traceable' }, { k: 'recovered', l: 'Recovered' }], R: 'block', C: ['recovered'], P: ['unrecTrace'], pct: [['recovered'], ['trace']], tiers: [40, 25], rl: 'Block requests', cl: 'Recovered', pl: 'Unrecovered traceable', pctl: 'Recovery % (of traced)' }],
     async load(files) { const wb = await readWorkbook(files[0], { raw: true }); return { aoa: sheetAOA(wb.Sheets[wb.SheetNames[0]]) }; },
     build(c) { return { sections: { main: parseCEIR(c.aoa) } }; }
@@ -2066,8 +2076,7 @@ function enterApp() {
   if (!appBuilt) { buildPortalViews(); wireStatic(); appBuilt = true; }
   buildNav(); applySettingsToUI();
   const u = Api.user, chip = $('#userChip');
-  document.body.classList.toggle('viewer', u.role === 'viewer'); document.body.classList.toggle('viewer-noexp', u.role === 'viewer' && !VIEWER_CAN_EXPORT);
-  chip.innerHTML = `<span class="dot"></span>${esc(u.name || u.email)} · ${u.role === 'admin' ? 'ADMIN' : u.role === 'viewer' ? 'VIEW ONLY' : 'USER'}`; chip.title = u.email; chip.classList.add('on');
+  chip.innerHTML = `<span class="dot"></span>${esc(u.name || u.email)} · ${u.role === 'admin' ? 'ADMIN' : 'USER'}`; chip.title = u.email; chip.classList.add('on');
   go('dash'); startIdle();
 }
 
@@ -2095,9 +2104,7 @@ async function signOut(reason, skipApi) {
 /* ---------------- navigation (permission-aware) ---------------- */
 function buildNav() {
   const it = (id, label, ic, color) => `<button class="nav-i" data-go="${id}" style="--pc:${color}">${icon(ic)}<span>${esc(label)}</span><span class="cnt" id="cnt-${id}"></span></button>`;
-  const viewer = Api.isViewer();
-  const ports = viewer ? [] : PORTALS.filter(p => Api.can(p.id));
-  if (viewer) { $('#nav').innerHTML = `<div class="nav-h">COMMAND</div>${it('dash', 'Dashboard', 'grid', '#00e5ff')}<div class="nav-h">ANALYTICS</div>${it('matrix', 'Pending Matrix', 'grid', '#ffb300')}${it('work', 'Work Done', 'chart', '#00ff9d')}`; $('#nav').onclick = e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); }; updateNavCounts(); return; }
+  const ports = PORTALS.filter(p => Api.can(p.id));
   $('#nav').innerHTML = `<div class="nav-h">COMMAND</div>${it('dash', 'Dashboard', 'grid', '#00e5ff')}`
     + (ports.length ? `<div class="nav-h">PORTALS</div>${ports.map(p => it(p.id, p.short, p.icon, p.color)).join('')}` : '')
     + ((Api.canWork() || ports.length) ? `<div class="nav-h">ANALYTICS</div>` + (ports.length ? it('matrix', 'Pending Matrix', 'grid', '#ffb300') : '') + (Api.canWork() ? it('work', 'Work Done', 'chart', '#00ff9d') : '') : '')
@@ -2107,7 +2114,6 @@ function buildNav() {
 }
 function updateNavCounts() { PORTALS.forEach(p => { const c = $('#cnt-' + p.id); if (c) c.textContent = Store.snapsOf(p.id).length || ''; }); }
 function go(id) {
-  if (Api.isViewer() && !['dash', 'work', 'matrix'].includes(id)) { toast('This account is view-only.', 'err'); return; }
   if ((P_BY[id] && !Api.can(id)) || (id === 'work' && !Api.canWork()) || (id === 'matrix' && !PORTALS.some(p => Api.can(p.id))) || (id === 'reports' && !Api.canReports()) || (id === 'admin' && !Api.isAdmin())) { toast('You do not have permission for this section.', 'err'); return; }
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + id));
   $$('.nav-i').forEach(b => b.classList.toggle('active', b.dataset.go === id));
@@ -2747,6 +2753,7 @@ async function computePerf(res) {
   return { dates: ds, cats: ds.map(v => v.slice(8) + '/' + v.slice(5, 7)), secs, totR: sum('R'), totC: sum('C'), totP: sum('P') };
 }
 // Is Kochi City doing well? Disposal ratio = disposed / received in the period.
+const pfWho = () => lastWD && lastWD.res && lastWD.res.station ? 'STATION PERFORMANCE - ' + lastWD.res.station.toUpperCase() : 'KOCHI CITY PERFORMANCE';
 function perfVerdict(R, C, dP) {
   if (!(R > 0)) return { lvl: 'na', ratio: null, title: 'NOT ENOUGH DATA', text: 'No new requests were recorded in this period, so a disposal ratio cannot be worked out.' };
   const ratio = C * 100 / R, lvl = ratio >= 100 ? 'good' : ratio >= 80 ? 'fair' : 'poor';
@@ -2764,7 +2771,7 @@ const perfPend = P => ({ cats: P.cats, series: [{ name: 'Net change in pending s
 const perfSec = q => ({ cats: q.cats, series: [{ name: 'Received', color: PF_R, vals: q.R }, { name: 'Disposed', color: PF_C, vals: q.C }] });
 function perfSectionHTML(res, rows) {
   const v = perfOf(res, rows); if (!v) return ''; const P = res.perf;
-  let h = `<div class="glass verdict ${v.lvl}"><div class="vd-k">KOCHI CITY PERFORMANCE</div><div class="vd-t">${esc(v.title)}</div><div class="vd-x">${esc(v.text)}</div><div class="vd-n">${esc(PF_RULE)}</div><div class="vd-r">${v.ratio === null ? '—' : v.ratio.toFixed(1) + '%'}<small>disposal ratio</small></div></div>`;
+  let h = `<div class="glass verdict ${v.lvl}"><div class="vd-k">${esc(pfWho())}</div><div class="vd-t">${esc(v.title)}</div><div class="vd-x">${esc(v.text)}</div><div class="vd-n">${esc(PF_RULE)}</div><div class="vd-r">${v.ratio === null ? '—' : v.ratio.toFixed(1) + '%'}<small>disposal ratio</small></div></div>`;
   if (!P) return h + '<div class="notes" style="margin:0 0 16px">Line graphs need at least two saved dates for a portal inside the period.</div>';
   h += `<div class="chgrid">
     <div class="glass chcard" style="--pc:var(--green);grid-column:1/-1"><h3>Received vs disposed — cumulative since ${dmy(res.from)}</h3><canvas id="pfMain" style="height:330px"></canvas><p class="cap">Cyan = requests received, green = requests disposed (closed / completed; Sahayog: removed + unable). While the green line stays on or above the cyan line, the district is disposing as fast as requests arrive; a widening gap means pendency is building up.</p></div>
@@ -2781,7 +2788,7 @@ function drawPerf(res) {
 function pdfVerdict(doc, y, v) {
   const W = doc.internal.pageSize.getWidth(), col = { good: [20, 120, 70], fair: [190, 120, 0], poor: [170, 35, 30], na: [90, 105, 120] }[v.lvl], bg = { good: [226, 244, 233], fair: [252, 240, 213], poor: [250, 233, 231], na: [236, 240, 245] }[v.lvl];
   doc.setFillColor(bg[0], bg[1], bg[2]); doc.setDrawColor(col[0], col[1], col[2]); doc.setLineWidth(.3); doc.roundedRect(12, y, W - 24, 21, 2, 2, 'FD'); doc.setFillColor(col[0], col[1], col[2]); doc.rect(12, y + 2, 1.8, 17, 'F');
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(col[0], col[1], col[2]); doc.text('KOCHI CITY PERFORMANCE: ' + v.title, 17, y + 7);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(col[0], col[1], col[2]); doc.text(pfWho() + ': ' + v.title, 17, y + 7);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8.4); doc.setTextColor(40, 50, 65); doc.text(doc.splitTextToSize(v.text, W - 62), 17, y + 12.5);
   doc.setFontSize(6.8); doc.setTextColor(110, 120, 135); doc.text(doc.splitTextToSize(PF_RULE, W - 62), 17, y + 17.2);
   if (v.ratio !== null) { doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(col[0], col[1], col[2]); doc.text(v.ratio.toFixed(1) + '%', W - 16, y + 11.5, { align: 'right' }); doc.setFontSize(6.5); doc.setFont('helvetica', 'normal'); doc.text('DISPOSAL RATIO', W - 16, y + 16.5, { align: 'right' }); }
@@ -2867,7 +2874,7 @@ function drawWDExtra(res, rows, stCharts) {
 /* ---------------- work done ---------------- */
 function availableDates(pids) { return [...new Set(Store.list.filter(s => Api.can(s.portal) && (!pids || pids.includes(s.portal))).map(s => s.date))].sort(); }
 function prepWD() {
-  const dates = availableDates();
+  const dates = availableDates(), wst = $('#wdStation'), wk = wst.value; wst.innerHTML = `<option value="">All stations</option>` + SAHAYOG_MASTER.slice().sort((a, b) => a.localeCompare(b)).map(n => `<option>${esc(n)}</option>`).join(''); wst.value = wk;
   $('#wdAvail').innerHTML = dates.length ? 'Available dates: ' + dates.map(d => `<span>${dmy(d)}</span>`).join('') : 'No records backed up yet — generate reports for at least two dates of a portal.';
   if (dates.length) { ['#wdFrom', '#wdTo'].forEach(s => { $(s).min = dates[0]; $(s).max = isoToday(); }); if (!$('#wdTo').value) applyPreset('prev'); }
   const prevSel = new Set($$('#wdPortals input:checked').map(i => i.value));
@@ -2883,8 +2890,8 @@ function applyPreset(k) {
   $('#wdFrom').value = from; $('#wdTo').value = to;
 }
 function summ(d, v) { return { R: secR(d, v), C: secC(d, v), P: secP(d, v), pct: secPct(d, v) }; }
-async function computeWD(from, to, pids) {
-  const res = { from, to, days: daysBetween(from, to), generated: nowStamp(), items: [] };
+async function computeWD(from, to, pids, station) {
+  const res = { from, to, days: daysBetween(from, to), generated: nowStamp(), items: [], station: station || '' };
   // fetch every record needed in one round-trip before computing
   const need = [];
   pids.forEach(pid => { const l = Store.snapsOf(pid); const e = [...l].reverse().find(s => s.date <= to); const b = [...l].reverse().find(s => s.date <= from) || l.find(s => s.date > from && e && s.date < e.date); if (e) need.push(e.id); if (b) need.push(b.id); });
@@ -2911,17 +2918,27 @@ async function computeWD(from, to, pids) {
       if (ss) ss.stations.forEach(x => put(x, 's')); es.stations.forEach(x => put(x, 'e'));
       const stations = [...map.values()].map(o => {
         const a = o.s || { R: 0, C: 0, P: 0, pct: 0 }, b = o.e || { R: 0, C: 0, P: 0, pct: 0 };
-        const r = { name: o.name, sR: ss ? a.R : null, eR: b.R, sP: ss ? a.P : null, eP: b.P, pctE: b.pct, dR: ss ? b.R - a.R : null, dC: ss ? b.C - a.C : null, dP: ss ? b.P - a.P : null };
+        const r = { sS: o.s || null, eS: o.e || null, name: o.name, sR: ss ? a.R : null, eR: b.R, sP: ss ? a.P : null, eP: b.P, pctE: b.pct, dR: ss ? b.R - a.R : null, dC: ss ? b.C - a.C : null, dP: ss ? b.P - a.P : null };
         r.work = ss ? workOf(d, r.dR, r.dC, r.dP) : null; return r;
       }).sort((x, y) => (y.work ?? 0) - (x.work ?? 0) || (y.dR ?? 0) - (x.dR ?? 0) || x.name.localeCompare(y.name));
-      const sec = { d, s, e, dR, dC, work: s ? workOf(d, dR, dC, e.P - s.P) : null, dP: s ? e.P - s.P : null, stations };
+      let sec = { d, s, e, dR, dC, work: s ? workOf(d, dR, dC, e.P - s.P) : null, dP: s ? e.P - s.P : null, stations };
+      if (station) {
+        const k = sahKey(station), row = stations.find(x => { const m = sahKey(x.name); return m === k || (m.length >= 5 && k.length >= 5 && (m.includes(k) || k.includes(m))); });
+        if (!row || !row.eS) { item.notes.push(`${d.label}: ${station} has no entry in the backup of ${dmy(endE.date)}.`); return; }
+        const ee = row.eS, ss1 = ss && row.sS ? row.sS : null, z = ss && !row.sS ? { R: 0, C: 0, P: 0, pct: 0 } : ss1;
+        const dR1 = z ? ee.R - z.R : null, dC1 = z ? ee.C - z.C : null, dP1 = z ? ee.P - z.P : null;
+        sec = { d, s: z, e: ee, dR: dR1, dC: dC1, work: z ? workOf(d, dR1, dC1, dP1) : null, dP: dP1, stations: [row] };
+      }
       if (s && (dR < 0 || dC < 0)) item.notes.push(`${d.label}: portal totals decreased in this period (${dR < 0 ? 'received ' + dR : ''}${dR < 0 && dC < 0 ? ', ' : ''}${dC < 0 ? 'closed ' + dC : ''}) — usually a data correction or reset in the portal; shown as-is.`);
       item.sections.push(sec);
     });
     res.items.push(item);
   }
-  try { res.trend = await computeTrend(res); } catch (e) { console.warn('trend', e); res.trend = null; }
-  try { res.perf = await computePerf(res); } catch (e) { console.warn('perf', e); res.perf = null; }
+  if (station) { res.trend = null; res.perf = null; res.items.forEach(it => { if (it.status !== 'nodata' && !it.sections.length) { it.status = 'nodata'; } }); }
+  else {
+    try { res.trend = await computeTrend(res); } catch (e) { console.warn('trend', e); res.trend = null; }
+    try { res.perf = await computePerf(res); } catch (e) { console.warn('perf', e); res.perf = null; }
+  }
   return res;
 }
 const secShort = (p, d) => p.sections.length > 1 ? `${p.short}-${d.id === 'received' ? 'Rcvd' : d.id === 'sent' ? 'Sent' : d.id}` : p.short;
@@ -2936,7 +2953,7 @@ function wdRows(res) {
 function wdTotals(res) { let R = 0, C = 0, W = 0; wdRows(res).forEach(r => { if (r.sec && r.sec.s) { R += Math.max(0, r.sec.dR); C += Math.max(0, r.sec.dC); W += Math.max(0, r.sec.work); } }); return { R, C, W }; }
 function renderWD(res, mode) {
   const rows = wdRows(res), T = wdTotals(res);
-  let h = `<div class="rep-h"><div><h2>WORK DONE — ${mode === 'detail' ? 'DETAILED REPORT' : 'AT A GLANCE'}</h2><p>Period <b>${dmy(res.from)}</b> → <b>${dmy(res.to)}</b> · ${res.days} day(s) · ${esc(ORG)}</p></div><div class="tiny muted mono">Generated ${res.generated}</div></div>
+  let h = `<div class="rep-h"><div><h2>WORK DONE — ${mode === 'detail' ? 'DETAILED REPORT' : 'AT A GLANCE'}</h2><p>Period <b>${dmy(res.from)}</b> → <b>${dmy(res.to)}</b> · ${res.days} day(s) · ${esc(ORG)}${res.station ? ' · <b>Station: ' + esc(res.station) + '</b>' : ''}</p></div><div class="tiny muted mono">Generated ${res.generated}</div></div>
   <div class="kpis">
     <div class="glass kpi" style="--pc:var(--cyan)"><div class="n" data-v="${T.R}">0</div><div class="l">Requests received (all portals)</div></div>
     <div class="glass kpi" style="--pc:var(--green)"><div class="n" data-v="${T.C}">0</div><div class="l">Closed / completed (all portals)</div></div>
@@ -3007,10 +3024,10 @@ async function runWD(mode) {
   if (!from || !to) { m.textContent = 'Choose both dates.'; m.className = 'msg err'; return; }
   if (from > to) { m.textContent = '"From" must be on or before "To".'; m.className = 'msg err'; return; }
   if (!pids.length) { m.textContent = 'Select at least one portal.'; m.className = 'msg err'; return; }
-  m.textContent = ''; let res; try { res = await withBusy('DECRYPTING RECORDS', () => computeWD(from, to, pids)); } catch (e) { m.textContent = e.message; m.className = 'msg err'; return; }
+  m.textContent = ''; let res; try { res = await withBusy('DECRYPTING RECORDS', () => computeWD(from, to, pids, $('#wdStation').value)); } catch (e) { m.textContent = e.message; m.className = 'msg err'; return; }
   lastWD = { res, mode }; $('#wdOut').classList.remove('hidden'); renderWD(res, mode);
   $('#wdOutTitle').textContent = (mode === 'detail' ? 'DETAILED REPORT · ' : 'AT A GLANCE · ') + dmy(from) + ' → ' + dmy(to);
-  Api.log('WORK_DONE_VIEWED', `${mode} ${dmy(from)} to ${dmy(to)} · ${pids.join(', ')}`);
+  Api.log('WORK_DONE_VIEWED', `${mode} ${dmy(from)} to ${dmy(to)} · ${pids.join(', ')}${res.station ? ' · station ' + res.station : ''}`);
   $('#wdOut').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
@@ -3245,7 +3262,7 @@ async function exportWD(kind) {
 async function buildWD(kind, g) {
   const { res, mode } = lastWD;
   const rows = wdRows(res), T = wdTotals(res);
-  const base = `Work_Done_${mode === 'detail' ? 'Detailed' : 'At_a_Glance'}_${dmy(res.from)}_to_${dmy(res.to)}`;
+  const base = `Work_Done_${res.station ? res.station.replace(/[^A-Za-z0-9]+/g, '') + '_' : ''}${mode === 'detail' ? 'Detailed' : 'At_a_Glance'}_${dmy(res.from)}_to_${dmy(res.to)}`;
   const dtxt = v => v === null || v === undefined ? '-' : (v > 0 ? '+' : '') + fmtN(v);
   const glance = rows.map(r => {
     if (!r.sec) return [r.label, 'No data', '-', '-', '-', '-', '-'];
@@ -3255,7 +3272,7 @@ async function buildWD(kind, g) {
   {
     if (kind === 'pdf') {
       const doc = newPdf(g.pdfPass); const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(); const c = [0, 150, 110];
-      let y = pdfBand(doc, c, `WORK DONE REPORT — ${mode === 'detail' ? 'DETAILED' : 'AT A GLANCE'}`, `Period: ${dmy(res.from)} to ${dmy(res.to)}  (${res.days} day${res.days === 1 ? '' : 's'})`, ORG);
+      let y = pdfBand(doc, c, `WORK DONE REPORT — ${mode === 'detail' ? 'DETAILED' : 'AT A GLANCE'}`, `Period: ${dmy(res.from)} to ${dmy(res.to)}  (${res.days} day${res.days === 1 ? '' : 's'})${res.station ? '   |   Station: ' + res.station : ''}`, ORG);
       y = pdfCards(doc, y, c, [[fmtN(T.R), 'Requests received (all portals)'], [fmtN(T.C), 'Closed / completed (all portals)'], [fmtN(T.W), 'Total work done'], [`${rows.filter(r => r.sec && r.sec.s).length} / ${rows.length}`, 'Portal sections compared']]);
       { const pv = perfOf(res, rows); if (pv) { y = pdfVerdict(doc, y, pv); if (res.perf) y = pdfChart(doc, y, 'RECEIVED vs DISPOSED - CUMULATIVE SINCE ' + dmy(res.from), chLine, perfMain(res.perf), 62); } }
       doc.autoTable({
@@ -3310,7 +3327,7 @@ async function buildWD(kind, g) {
       savePdf(doc, base + '.pdf');
     } else {
       needLib('XLSX'); const wb = XLSX.utils.book_new(); const used = new Set();
-      const aoa = [[`WORK DONE REPORT — ${mode === 'detail' ? 'DETAILED' : 'AT A GLANCE'}`], [`${ORG} • Period ${dmy(res.from)} to ${dmy(res.to)} (${res.days} days) • Generated ${res.generated}`], [],
+      const aoa = [[`WORK DONE REPORT — ${mode === 'detail' ? 'DETAILED' : 'AT A GLANCE'}`], [`${ORG} • Period ${dmy(res.from)} to ${dmy(res.to)} (${res.days} days)${res.station ? ' • Station: ' + res.station : ''} • Generated ${res.generated}`], [],
       ['Requests received (all portals)', T.R], ['Closed / completed (all portals)', T.C], ['Total work done', T.W], [],
       ['Portal', 'Data compared', 'Received', 'Closed', 'Work done', 'Pending (start)', 'Pending (end)', 'Completion % (end)']];
       rows.forEach(r => { if (!r.sec) { aoa.push([r.label, 'No data']); return; } const s = r.sec; aoa.push([s.d.label, s.s ? `${dmy(r.it.startDate)} to ${dmy(r.it.endDate)}` : `Only ${dmy(r.it.endDate)}`, s.dR, s.dC, s.work, s.s ? s.s.P : null, s.e.P, Number(s.e.pct.toFixed(2))]); });
@@ -3327,7 +3344,7 @@ async function buildWD(kind, g) {
       });
       {
         const cd = wdChartData(res, rows), pv = perfOf(res, rows); const a = [['CHART DATA — the figures behind the report graphs']];
-        if (pv) a.push([], ['KOCHI CITY PERFORMANCE: ' + pv.title], [pv.text], [PF_RULE]);
+        if (pv) a.push([], [pfWho() + ': ' + pv.title], [pv.text], [PF_RULE]);
         if (res.perf) { a.push([], ['Received vs disposed — cumulative since start of period (all portals)'], ['Date', 'Received', 'Disposed', 'Net change in pending']); res.perf.dates.forEach((dt, i) => a.push([dmy(dt), res.perf.totR[i], res.perf.totC[i], res.perf.totP[i]])); }
         a.push([], ['Work done by portal'], ['Portal', 'Work done', 'Share %']);
         cd.share.forEach(x => a.push([x.label, x.value, cd.tot ? Number((x.value * 100 / cd.tot).toFixed(2)) : 0]));
@@ -3562,7 +3579,7 @@ function renderUsers() {
       return `<tr data-email="${esc(u.email)}" class="${u.status === 'pending' ? 'upend' : ''}">
       <td class="l"><b>${esc(u.name || '—')}</b><br><span class="mono tiny muted">${esc(u.email)}</span></td>
       <td class="l"><select data-f="status" ${main ? 'disabled' : ''}>${['pending', 'approved', 'blocked'].map(x => `<option ${u.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
-      <td class="l"><select data-f="role" ${main ? 'disabled' : ''}>${['user', 'viewer', 'admin'].map(x => `<option ${u.role === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+      <td class="l"><select data-f="role" ${main ? 'disabled' : ''}>${['user', 'admin'].map(x => `<option ${u.role === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
       <td class="l"><div class="pgrid"><label class="pchk"><input type="checkbox" data-p="ALL" ${u.portals === 'ALL' ? 'checked' : ''}>ALL</label>${PORTALS.map(p => pchk(u, p)).join('')}</div></td>
       <td class="l"><input type="checkbox" data-f="workDone" ${u.workDone ? 'checked' : ''}></td>
       <td class="l"><input type="checkbox" data-f="replace" ${u.replace ? 'checked' : ''}></td>
@@ -3895,8 +3912,7 @@ function wireStatic() {
   $('#usersTable').onclick = async e => {
     const b = e.target.closest('[data-ua]'); if (!b) return; const tr = b.closest('tr'); const u = readUserRow(tr);
     try {
-      if (b.dataset.ua === 'save') { await withBusy('SAVING', () => Api.call('saveUser', u)); toast(`Saved ${u.email}.`, 'ok'); await loadUsers();
-        if (u.role === 'viewer' && ((ADM.users.find(x => x.email === u.email) || {}).role !== 'viewer')) toast('The backend did not keep the "viewer" role — update the Apps Script (see VIEWER-BACKEND-PATCH.md) and save again.', 'err', 9000); loadLogs().catch(() => { }); }
+      if (b.dataset.ua === 'save') { await withBusy('SAVING', () => Api.call('saveUser', u)); toast(`Saved ${u.email}.`, 'ok'); await loadUsers(); loadLogs().catch(() => { }); }
       else if (await modal({ title: 'Remove user?', danger: true, ok: 'Remove', html: `<p>Remove <b>${esc(u.email)}</b>? They will be signed out and must request access again.</p>` })) { await Api.call('deleteUser', { email: u.email }); await loadUsers(); }
     } catch (x) { toast(x.message, 'err'); }
   };
